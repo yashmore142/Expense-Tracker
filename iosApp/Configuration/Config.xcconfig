@@ -1,0 +1,9 @@
+TEAM_ID=
+
+PRODUCT_NAME=Expense Tracker
+PRODUCT_BUNDLE_IDENTIFIER=org.example.expense_tracker.ExpenseTracker$(TEAM_ID)
+
+CURRENT_PROJECT_VERSION=1
+MARKETING_VERSION=1.0
+// SQLDelight native driver needs the system SQLite library
+OTHER_LDFLAGS = $(inherited) -lsqlite3
