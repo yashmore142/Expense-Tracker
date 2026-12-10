@@ -91,7 +91,8 @@ val presentationModule = module {
 
 /**
  * Starts Koin once. [platformModule] must provide a
- * [org.example.expense_tracker.data.local.DriverFactory].
+ * [org.example.expense_tracker.data.local.DriverFactory] and a
+ * [org.example.expense_tracker.domain.export.PdfExporter].
  */
 fun initKoin(platformModule: Module) {
     if (KoinPlatformTools.defaultContext().getOrNull() != null) return

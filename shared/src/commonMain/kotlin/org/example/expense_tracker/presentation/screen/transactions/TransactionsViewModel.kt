@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -18,6 +19,8 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.datetime.LocalDate
+import org.example.expense_tracker.domain.export.PdfExporter
+import org.example.expense_tracker.domain.model.Currency
 import org.example.expense_tracker.domain.model.Category
 import org.example.expense_tracker.domain.model.Transaction
 import org.example.expense_tracker.domain.model.TransactionFilter
@@ -26,6 +29,11 @@ import org.example.expense_tracker.domain.usecase.DeleteTransactionUseCase
 import org.example.expense_tracker.domain.usecase.GetCategoriesUseCase
 import org.example.expense_tracker.domain.usecase.GetTransactionsUseCase
 import org.example.expense_tracker.domain.usecase.RestoreTransactionUseCase
+import org.example.expense_tracker.domain.util.Dates
+import org.example.expense_tracker.presentation.export.TransactionsReport
+import org.example.expense_tracker.presentation.export.drawTransactionsReport
+import org.example.expense_tracker.presentation.export.transactionsPdfFileName
+import kotlin.coroutines.cancellation.CancellationException
 
 data class DayGroup(
     val date: LocalDate,
@@ -54,10 +62,13 @@ sealed interface TransactionsEvent {
     data class Delete(val transaction: Transaction) : TransactionsEvent
     data object UndoDelete : TransactionsEvent
     data object ClearFilters : TransactionsEvent
+    /** Exports the currently filtered list; [currency] is the one the user has selected. */
+    data class ExportPdf(val currency: Currency) : TransactionsEvent
 }
 
 sealed interface TransactionsEffect {
     data class ShowUndo(val title: String) : TransactionsEffect
+    data class ShowMessage(val message: String) : TransactionsEffect
 }
 
 private data class FilterInput(val query: String, val type: TransactionType?, val categoryId: Long?)
@@ -68,6 +79,7 @@ class TransactionsViewModel(
     getCategories: GetCategoriesUseCase,
     private val deleteTransaction: DeleteTransactionUseCase,
     private val restoreTransaction: RestoreTransactionUseCase,
+    private val pdfExporter: PdfExporter,
 ) : ViewModel() {
 
     private val query = MutableStateFlow("")
@@ -77,6 +89,9 @@ class TransactionsViewModel(
     private var lastDeleted: Transaction? = null
     private val _effects = Channel<TransactionsEffect>(Channel.BUFFERED)
     val effects: Flow<TransactionsEffect> = _effects.receiveAsFlow()
+
+    private val _isExporting = MutableStateFlow(false)
+    val isExporting: StateFlow<Boolean> = _isExporting.asStateFlow()
 
     private val filtered: Flow<List<Transaction>> =
         combine(query.debounce(250), type, categoryId) { q, t, c -> FilterInput(q, t, c) }
@@ -117,6 +132,37 @@ class TransactionsViewModel(
             TransactionsEvent.ClearFilters -> {
                 query.value = ""; type.value = null; categoryId.value = null
             }
+            is TransactionsEvent.ExportPdf -> exportPdf(event.currency)
         }
     }
+
+    private fun exportPdf(currency: Currency) {
+        if (_isExporting.value) return
+        val current = state.value
+        val transactions = current.groups.flatMap { it.transactions }
+        if (transactions.isEmpty()) {
+            _effects.trySend(TransactionsEffect.ShowMessage("No transactions to export"))
+            return
+        }
+        _isExporting.value = true
+        viewModelScope.launch {
+            try {
+                val today = Dates.today()
+                val report = TransactionsReport(transactions, currency, filterLabel(current), today)
+                pdfExporter.export(transactionsPdfFileName(today)) { drawTransactionsReport(report) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                _effects.send(TransactionsEffect.ShowMessage("Couldn't export PDF"))
+            } finally {
+                _isExporting.value = false
+            }
+        }
+    }
+
+    private fun filterLabel(state: TransactionsUiState): String? = listOfNotNull(
+        state.type?.let { if (it == TransactionType.INCOME) "Income" else "Expense" },
+        state.categories.firstOrNull { it.id == state.categoryId }?.name,
+        state.query.trim().takeIf { it.isNotEmpty() }?.let { "“$it”" },
+    ).joinToString(" · ").ifEmpty { null }
 }

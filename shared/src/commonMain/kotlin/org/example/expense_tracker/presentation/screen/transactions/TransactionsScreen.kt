@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -24,7 +25,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -67,7 +70,9 @@ fun TransactionsScreen(
     viewModel: TransactionsViewModel = koinViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val isExporting by viewModel.isExporting.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
+    val currency = LocalCurrency.current
 
     LaunchedEffect(viewModel) {
         viewModel.effects.collect { effect ->
@@ -81,19 +86,32 @@ fun TransactionsScreen(
                     )
                     if (result == SnackbarResult.ActionPerformed) viewModel.onEvent(TransactionsEvent.UndoDelete)
                 }
+                is TransactionsEffect.ShowMessage -> {
+                    snackbar.currentSnackbarData?.dismiss()
+                    snackbar.showSnackbar(effect.message)
+                }
             }
         }
     }
 
-    TransactionsContent(state, snackbar, viewModel::onEvent, onOpenTransaction)
+    TransactionsContent(
+        state = state,
+        isExporting = isExporting,
+        snackbar = snackbar,
+        onEvent = viewModel::onEvent,
+        onExport = { viewModel.onEvent(TransactionsEvent.ExportPdf(currency)) },
+        onOpenTransaction = onOpenTransaction,
+    )
 }
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun TransactionsContent(
     state: TransactionsUiState,
+    isExporting: Boolean,
     snackbar: SnackbarHostState,
     onEvent: (TransactionsEvent) -> Unit,
+    onExport: () -> Unit,
     onOpenTransaction: (Long) -> Unit,
 ) {
     Scaffold(
@@ -101,11 +119,25 @@ private fun TransactionsContent(
         snackbarHost = { SnackbarHost(snackbar) },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
-            Text(
-                "Transactions",
-                style = MaterialTheme.typography.headlineMedium,
-                modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 16.dp, bottom = 12.dp),
-            )
+            Row(
+                Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    "Transactions",
+                    style = MaterialTheme.typography.headlineMedium,
+                    modifier = Modifier.weight(1f),
+                )
+                if (isExporting) {
+                    Box(Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
+                    }
+                } else {
+                    IconButton(onClick = onExport, enabled = state.groups.isNotEmpty()) {
+                        Icon(Icons.Rounded.PictureAsPdf, contentDescription = "Export as PDF")
+                    }
+                }
+            }
             SearchField(state.query) { onEvent(TransactionsEvent.QueryChanged(it)) }
             Spacer(Modifier.height(12.dp))
             Filters(state, onEvent)
